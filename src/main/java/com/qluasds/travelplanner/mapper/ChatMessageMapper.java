@@ -1,0 +1,10 @@
+package com.qluasds.travelplanner.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.qluasds.travelplanner.dao.ChatMessage;
+import org.apache.ibatis.annotations.Mapper;
+
+@Mapper
+public interface ChatMessageMapper extends BaseMapper<ChatMessage> {
+}
+
