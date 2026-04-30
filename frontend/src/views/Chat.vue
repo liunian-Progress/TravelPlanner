@@ -1,553 +1,552 @@
 <template>
-  <div class="chat">
-    <div class="container">
-      <div class="page-header">
-        <h1>AI聊天</h1>
-        <p>与AI助手进行实时对话，获取旅游建议和信息</p>
+  <div class="chat-page">
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <h3>对话记录</h3>
+        <button class="btn-new-chat" @click="startNewChat">+ 新对话</button>
       </div>
-      
-      <!-- 同步聊天 -->
-      <el-card class="card glass-card animate__animated animate__fadeIn">
-        <template #header>
-          <div class="card-header">
-            <el-icon><ChatLineSquare /></el-icon>
-            <span>同步聊天</span>
+      <div class="session-list" v-if="sessions.length">
+        <div
+          v-for="s in sessions"
+          :key="s.chatId"
+          class="session-item"
+          :class="{ active: activeChatId === s.chatId }"
+          @click="selectSession(s.chatId)"
+        >
+          <div class="session-title">{{ s.title || s.chatId }}</div>
+          <div class="session-meta">{{ s.messageCount }} 条消息</div>
+        </div>
+      </div>
+      <div class="session-empty" v-else-if="!loadingSessions">
+        <p>暂无对话记录</p>
+        <p class="sub">开始新对话后将自动保存</p>
+      </div>
+      <div class="session-loading" v-else>
+        <p>加载中...</p>
+      </div>
+    </aside>
+
+    <div class="chat-main">
+      <div class="chat-header">
+        <div class="chat-header-info">
+          <span class="chat-icon">&#128172;</span>
+          <div>
+            <div class="chat-title">{{ activeChatId ? 'AI 对话' : '新建对话' }}</div>
+            <div class="chat-subtitle">流式响应 &middot; 记录自动保存7天</div>
           </div>
-        </template>
-        <el-form :model="chatForm" label-width="80px" class="chat-form">
-          <el-form-item label="聊天内容">
-            <el-input
-              v-model="chatForm.message"
-              type="textarea"
-              rows="4"
-              placeholder="请输入您的消息"
-              :class="{ 'is-focused': chatForm.message }"
-            ></el-input>
-          </el-form-item>
-          <el-form-item label="会话ID">
-            <el-input 
-              v-model="chatForm.chatId" 
-              placeholder="请输入会话ID"
-              :class="{ 'is-focused': chatForm.chatId }"
-            ></el-input>
-          </el-form-item>
-          <el-form-item>
-            <el-button
-              type="primary"
-              @click="sendChatMessage"
-              :loading="loading.chat"
-              class="submit-button"
-            >
-              发送消息
-            </el-button>
-          </el-form-item>
-        </el-form>
-        <div v-if="syncMessages.length" class="chat-container">
-          <template v-for="(item, index) in syncMessages" :key="index">
-            <div class="chat-message user-message">
-              <div class="message-avatar">
-                <el-icon><User /></el-icon>
-              </div>
-              <div class="message-content">
-                <p>{{ item.user }}</p>
-              </div>
-            </div>
-            <div class="chat-message ai-message">
-              <div class="message-avatar">
-                <el-icon><ChatDotRound /></el-icon>
-              </div>
-              <div class="message-content">
-                <p class="result-text">{{ item.ai }}</p>
-              </div>
-            </div>
-          </template>
         </div>
-      </el-card>
-      
-      <!-- 流式聊天 -->
-      <el-card class="card glass-card animate__animated animate__fadeIn" style="margin-top: 30px;">
-        <template #header>
-          <div class="card-header">
-            <el-icon><RefreshLeft /></el-icon>
-            <span>流式聊天</span>
+      </div>
+
+      <div class="chat-messages" ref="messagesContainer">
+        <div v-if="messages.length === 0 && !streamLoading" class="empty-state">
+          <span class="empty-icon">&#127793;</span>
+          <p>开始一段新的旅行对话吧</p>
+          <p class="empty-hint">试试问：北京三日游怎么安排？</p>
+        </div>
+
+        <div
+          v-for="(msg, idx) in messages"
+          :key="idx"
+          class="message"
+          :class="msg.role"
+        >
+          <div class="msg-avatar">{{ msg.role === 'user' ? '&#128100;' : '&#129302;' }}</div>
+          <div class="msg-bubble">
+            <div class="msg-content">{{ msg.content }}</div>
           </div>
-        </template>
-        <el-form :model="streamChatForm" label-width="80px" class="chat-form">
-          <el-form-item label="聊天内容">
-            <el-input
-              v-model="streamChatForm.message"
-              type="textarea"
-              rows="4"
-              placeholder="请输入您的消息"
-              :class="{ 'is-focused': streamChatForm.message }"
-            ></el-input>
-          </el-form-item>
-          <el-form-item label="会话ID">
-            <el-input 
-              v-model="streamChatForm.chatId" 
-              placeholder="请输入会话ID"
-              :class="{ 'is-focused': streamChatForm.chatId }"
-            ></el-input>
-          </el-form-item>
-          <el-form-item>
-            <div class="button-row">
-            <el-button 
-              type="primary" 
-              @click="sendStreamChatMessage" 
-              :loading="loading.streamChat"
-              class="submit-button"
-            >
-              发送消息（流式）
-            </el-button>
-            <el-button 
-              @click="stopStreamChat" 
-              v-if="chatEventSource"
-              class="stop-button"
-            >
-              停止流式连接
-            </el-button>
-            </div>
-          </el-form-item>
-        </el-form>
-        <div v-if="loading.streamChat" class="stream-tip">
-          AI 正在持续返回内容，请稍候...
         </div>
-        <div v-if="streamMessages.length" class="chat-container">
-          <template v-for="(item, index) in streamMessages" :key="index">
-            <div class="chat-message user-message">
-              <div class="message-avatar">
-                <el-icon><User /></el-icon>
-              </div>
-              <div class="message-content">
-                <p>{{ item.user }}</p>
-              </div>
+
+        <div v-if="streamLoading" class="message assistant">
+          <div class="msg-avatar">&#129302;</div>
+          <div class="msg-bubble">
+            <div class="msg-content">
+              {{ streamContent || '思考中...' }}
+              <span class="cursor-blink" v-if="!streamContent">|</span>
             </div>
-            <div class="chat-message ai-message">
-              <div class="message-avatar">
-                <el-icon><ChatDotRound /></el-icon>
-              </div>
-              <div class="message-content">
-                <p class="result-text">{{ item.ai }}</p>
-              </div>
-            </div>
-          </template>
+          </div>
         </div>
-      </el-card>
+      </div>
+
+      <div class="chat-input-area">
+        <div class="input-row">
+          <textarea
+            v-model="inputText"
+            class="chat-textarea"
+            placeholder="输入你的旅行问题..."
+            rows="1"
+            @keydown.enter.exact.prevent="sendMessage"
+            @input="autoResize"
+            ref="textareaRef"
+          ></textarea>
+          <button
+            class="btn-send"
+            :disabled="!inputText.trim() || streamLoading"
+            @click="sendMessage"
+          >
+            <span v-if="streamLoading">&#8987;</span>
+            <span v-else>&uarr;</span>
+          </button>
+        </div>
+        <button
+          v-if="streamLoading"
+          class="btn-stop"
+          @click="stopStream"
+        >停止生成</button>
+      </div>
     </div>
   </div>
 </template>
 
 <script>
-import { ref, reactive, watch, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
-import axios from 'axios'
-import { ChatLineSquare, RefreshLeft, User, ChatDotRound } from '@element-plus/icons-vue'
-import { buildSseUrl, createSessionId, normalizeApiResponse } from '../utils/api'
+import { ref, onMounted, nextTick } from 'vue'
+import { apiGet, buildSseUrl, createSessionId } from '../utils/api'
+import { getToken } from '../utils/auth'
 
 export default {
   name: 'Chat',
-  components: {
-    ChatLineSquare,
-    RefreshLeft,
-    User,
-    ChatDotRound
-  },
   setup() {
-    // localStorage key：保存 AI 聊天的全部历史
-    const STORAGE_KEY = 'travel_planner_chat_history_v1'
+    const messages = ref([])
+    const sessions = ref([])
+    const activeChatId = ref('')
+    const inputText = ref('')
+    const streamLoading = ref(false)
+    const streamContent = ref('')
+    const loadingSessions = ref(false)
+    const textareaRef = ref(null)
+    const messagesContainer = ref(null)
 
-    // 表单数据
-    const chatForm = reactive({
-      message: '',
-      chatId: ''
-    })
-    
-    const streamChatForm = reactive({
-      message: '',
-      chatId: ''
-    })
-    
-    // 加载状态
-    const loading = reactive({
-      chat: false,
-      streamChat: false
-    })
-    
-    // 聊天记录：发送后清空输入框，但历史内容保留在这里
-    const syncMessages = ref([]) // [{ user: string, ai: string }]
-    const streamMessages = ref([]) // [{ user: string, ai: string }]
+    let eventSource = null
+    let streamCompleted = false
 
-    // 流式过程临时累计（同时同步更新 streamMessages 最后一条的 ai）
-    const streamChatResult = ref('')
-    const currentStreamIndex = ref(-1)
-    
-    // 事件源对象
-    const chatEventSource = ref(null)
+    const scrollToBottom = () => {
+      nextTick(() => {
+        const el = messagesContainer.value
+        if (el) el.scrollTop = el.scrollHeight
+      })
+    }
 
-    // --- 持久化：加载历史 & 保存历史 ---
-    const hydrateChatHistory = () => {
+    const loadSessions = async () => {
+      loadingSessions.value = true
       try {
-        const raw = localStorage.getItem(STORAGE_KEY)
-        if (!raw) return
-
-        const parsed = JSON.parse(raw)
-        if (parsed && Array.isArray(parsed.syncMessages)) {
-          syncMessages.value = parsed.syncMessages
-        }
-        if (parsed && Array.isArray(parsed.streamMessages)) {
-          streamMessages.value = parsed.streamMessages
+        const res = await apiGet('/chat/sessions')
+        if (res.code === 0 && res.data) {
+          sessions.value = res.data
         }
       } catch (e) {
-        // 不影响正常使用
-        console.warn('读取聊天历史失败：', e)
+        console.warn('加载会话列表失败:', e)
+      } finally {
+        loadingSessions.value = false
       }
     }
 
-    let persistTimer = null
-    const schedulePersistChatHistory = () => {
-      if (persistTimer) clearTimeout(persistTimer)
-      persistTimer = setTimeout(() => {
-        try {
-          localStorage.setItem(
-            STORAGE_KEY,
-            JSON.stringify({
-              syncMessages: syncMessages.value,
-              streamMessages: streamMessages.value
-            })
-          )
-        } catch (e) {
-          console.warn('保存聊天历史失败：', e)
+    const loadHistory = async (chatId) => {
+      try {
+        const res = await apiGet(`/chat/history/${encodeURIComponent(chatId)}`)
+        if (res.code === 0 && res.data) {
+          messages.value = res.data
+          scrollToBottom()
         }
-      }, 500)
+      } catch (e) {
+        console.warn('加载聊天记录失败:', e)
+      }
+    }
+
+    const selectSession = (chatId) => {
+      if (streamLoading.value) return
+      activeChatId.value = chatId
+      messages.value = []
+      loadHistory(chatId)
+    }
+
+    const startNewChat = () => {
+      if (streamLoading.value) return
+      closeEventSource()
+      activeChatId.value = ''
+      messages.value = []
+      inputText.value = ''
+      loadSessions()
+    }
+
+    const closeEventSource = () => {
+      if (eventSource) {
+        eventSource.close()
+        eventSource = null
+      }
+    }
+
+    const stopStream = () => {
+      closeEventSource()
+      streamLoading.value = false
+      loadSessions()
+    }
+
+    const finalizeAssistantMessage = () => {
+      streamLoading.value = false
+      if (streamContent.value) {
+        messages.value.push({ role: 'assistant', content: streamContent.value })
+      }
+      streamContent.value = ''
+      loadSessions()
+      scrollToBottom()
+    }
+
+    const sendMessage = async () => {
+      const text = inputText.value.trim()
+      if (!text || streamLoading.value) return
+
+      const chatId = activeChatId.value || createSessionId('chat')
+      if (!activeChatId.value) {
+        activeChatId.value = chatId
+      }
+
+      messages.value.push({ role: 'user', content: text })
+      inputText.value = ''
+      if (textareaRef.value) {
+        textareaRef.value.style.height = 'auto'
+      }
+      scrollToBottom()
+
+      streamLoading.value = true
+      streamContent.value = ''
+      streamCompleted = false
+
+      closeEventSource()
+
+      const token = getToken()
+      const url = buildSseUrl('/ai/chat/stream-sse', {
+        message: text,
+        chatId
+      })
+      const finalUrl = token ? `${url}&token=${encodeURIComponent(token)}` : url
+      eventSource = new EventSource(finalUrl)
+
+      eventSource.onmessage = (event) => {
+        streamContent.value += event.data
+      }
+
+      eventSource.addEventListener('done', () => {
+        streamCompleted = true
+        closeEventSource()
+        finalizeAssistantMessage()
+      })
+
+      eventSource.addEventListener('error', (event) => {
+        streamCompleted = true
+        closeEventSource()
+        if (event.data) {
+          console.warn('流式响应错误:', event.data)
+        }
+        finalizeAssistantMessage()
+      })
+
+      eventSource.onerror = () => {
+        closeEventSource()
+        if (!streamCompleted) {
+          finalizeAssistantMessage()
+        }
+      }
+    }
+
+    const autoResize = () => {
+      const el = textareaRef.value
+      if (el) {
+        el.style.height = 'auto'
+        el.style.height = Math.min(el.scrollHeight, 150) + 'px'
+      }
     }
 
     onMounted(() => {
-      hydrateChatHistory()
+      loadSessions()
     })
 
-    // 深度监听数组变化（发送/流式追加都会触发）
-    watch(syncMessages, schedulePersistChatHistory, { deep: true })
-    watch(streamMessages, schedulePersistChatHistory, { deep: true })
-    
-    // 发送聊天消息
-    const sendChatMessage = async () => {
-      if (!chatForm.message) {
-        ElMessage.warning('请输入消息内容')
-        return
-      }
-
-      const userText = chatForm.message
-      
-      // 如果没有会话ID，生成一个默认的
-      const chatId = chatForm.chatId || createSessionId('chat')
-      chatForm.chatId = chatId
-      
-      loading.chat = true
-      try {
-        const response = await axios.get('/api/ai/chat', {
-          params: {
-            message: userText,
-            chatId: chatId
-          }
-        })
-        
-        const normalized = normalizeApiResponse(response.data)
-
-        if (normalized.success) {
-          syncMessages.value.push({
-            user: userText,
-            ai: normalized.content
-          })
-          ElMessage.success(normalized.message || '消息发送成功')
-
-          // 清空输入框，避免影响下一次输入
-          chatForm.message = ''
-        } else {
-          ElMessage.error(`消息发送失败: ${normalized.message}`)
-        }
-      } catch (error) {
-        ElMessage.error(`请求失败: ${error.message}`)
-      } finally {
-        loading.chat = false
-      }
-    }
-    
-    // 发送流式聊天消息
-    const sendStreamChatMessage = () => {
-      if (!streamChatForm.message) {
-        ElMessage.warning('请输入消息内容')
-        return
-      }
-
-      const userText = streamChatForm.message
-      
-      // 如果没有会话ID，生成一个默认的
-      const chatId = streamChatForm.chatId || createSessionId('chat')
-      streamChatForm.chatId = chatId
-      
-      loading.streamChat = true
-      streamChatResult.value = ''
-
-      // 写入历史记录，并在流式回调里持续填充 ai 字段
-      streamMessages.value.push({
-        user: userText,
-        ai: ''
-      })
-      currentStreamIndex.value = streamMessages.value.length - 1
-
-      // 清空输入框，避免影响下一次输入
-      streamChatForm.message = ''
-      
-      // 关闭之前的连接
-      if (chatEventSource.value) {
-        chatEventSource.value.close()
-      }
-      
-      // 创建新的EventSource连接
-      chatEventSource.value = new EventSource(
-        buildSseUrl('/api/ai/chat/stream-sse', {
-          message: userText,
-          chatId
-        })
-      )
-      
-      chatEventSource.value.onmessage = function(event) {
-        streamChatResult.value += event.data
-
-        if (currentStreamIndex.value >= 0) {
-          streamMessages.value[currentStreamIndex.value].ai = streamChatResult.value
-        }
-      }
-      
-      chatEventSource.value.onerror = function(error) {
-        console.error('流式请求错误:', error)
-        chatEventSource.value.close()
-        chatEventSource.value = null
-        loading.streamChat = false
-      }
-      
-      chatEventSource.value.onopen = function() {
-        loading.streamChat = false
-      }
-    }
-    
-    // 停止聊天流式连接
-    const stopStreamChat = () => {
-      if (chatEventSource.value) {
-        chatEventSource.value.close()
-        chatEventSource.value = null
-        ElMessage.success('流式连接已关闭')
-      }
-    }
-    
     return {
-      chatForm,
-      streamChatForm,
-      loading,
-      streamChatResult,
-      syncMessages,
-      streamMessages,
-      chatEventSource,
-      sendChatMessage,
-      sendStreamChatMessage,
-      stopStreamChat
+      messages, sessions, activeChatId, inputText,
+      streamLoading, streamContent, loadingSessions,
+      textareaRef, messagesContainer,
+      selectSession, startNewChat, sendMessage, stopStream, autoResize
     }
   }
 }
 </script>
 
 <style scoped>
-.chat {
-  padding: 48px 0 72px;
-  min-height: 100vh;
-  background:
-    radial-gradient(circle at top, rgba(64, 158, 255, 0.16), transparent 38%),
-    linear-gradient(180deg, #f5f9ff 0%, #eef3fb 100%);
+.chat-page {
+  display: flex;
+  height: calc(100vh - 108px);
+  background: linear-gradient(175deg, #f5f0e8 0%, #ede4d8 50%, #e8ddd0 100%);
 }
 
-.container {
-  width: 100%;
-  max-width: 1000px;
-  margin: 0 auto;
-  padding: 0 20px;
-}
-
-.page-header {
-  text-align: center;
-  margin-bottom: 32px;
-}
-
-.page-header h1 {
-  font-size: 36px;
-  color: #303133;
-  margin-bottom: 10px;
-}
-
-.page-header p {
-  font-size: 16px;
-  color: #5f6b7a;
-}
-
-.card {
-  border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.65);
-  box-shadow: 0 20px 40px rgba(31, 45, 61, 0.08);
-  overflow: hidden;
-  transition: all 0.3s ease;
-}
-
-.glass-card {
+.sidebar {
+  width: 280px;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.78);
   backdrop-filter: blur(16px);
-  background: rgba(255, 255, 255, 0.88);
-}
-
-.card:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 24px 48px rgba(31, 45, 61, 0.12);
-}
-
-.card-header {
+  border-right: 1px solid rgba(45, 106, 79, 0.1);
   display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 18px;
-  font-weight: 600;
-  color: #303133;
+  flex-direction: column;
+  overflow: hidden;
 }
 
-.is-focused {
-  border-color: #409EFF !important;
-  box-shadow: 0 0 0 2px rgba(64, 158, 255, 0.2) !important;
-}
-
-.submit-button {
-  width: 100%;
-  font-size: 16px;
-  padding: 12px;
-  min-height: 44px;
-}
-
-.stop-button {
-  min-height: 44px;
-}
-
-.button-row {
+.sidebar-header {
+  padding: 20px;
+  border-bottom: 1px solid rgba(45, 106, 79, 0.08);
   display: flex;
-  width: 100%;
+  flex-direction: column;
   gap: 12px;
 }
 
-.button-row .el-button {
-  flex: 1;
+.sidebar-header h3 {
+  font-size: 15px;
+  font-weight: 800;
+  color: #1b3a2d;
 }
 
-.chat-form :deep(.el-textarea__inner),
-.chat-form :deep(.el-input__wrapper) {
-  border-radius: 16px;
-  box-shadow: none;
-}
-
-.stream-tip {
-  margin-top: 8px;
-  padding: 12px 16px;
-  border-radius: 14px;
-  background: rgba(64, 158, 255, 0.08);
-  color: #2b5aac;
+.btn-new-chat {
+  padding: 10px 16px;
+  background: linear-gradient(135deg, #2d6a4f, #40916c);
+  color: #fff;
+  border: none;
+  border-radius: 50px;
   font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.chat-container {
-  margin-top: 30px;
+.btn-new-chat:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(45, 106, 79, 0.3);
+}
+
+.session-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.session-item {
+  padding: 12px 14px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.25s ease;
+  margin-bottom: 4px;
+}
+
+.session-item:hover {
+  background: rgba(45, 106, 79, 0.05);
+}
+
+.session-item.active {
+  background: rgba(45, 106, 79, 0.1);
+}
+
+.session-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1b3a2d;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-meta {
+  font-size: 11px;
+  color: #5c7a68;
+  margin-top: 4px;
+}
+
+.session-empty, .session-loading {
+  padding: 40px 20px;
+  text-align: center;
+  color: #5c7a68;
+  font-size: 13px;
+}
+
+.session-empty .sub {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.chat-main {
+  flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  min-width: 0;
 }
 
-.chat-message {
+.chat-header {
+  padding: 16px 24px;
+  border-bottom: 1px solid rgba(45, 106, 79, 0.1);
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.chat-header-info {
   display: flex;
-  gap: 15px;
-  align-items: flex-start;
+  align-items: center;
+  gap: 12px;
 }
 
-.user-message {
+.chat-icon {
+  font-size: 22px;
+}
+
+.chat-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #1b3a2d;
+}
+
+.chat-subtitle {
+  font-size: 12px;
+  color: #5c7a68;
+  margin-top: 2px;
+}
+
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #5c7a68;
+}
+
+.empty-icon { font-size: 48px; margin-bottom: 16px; }
+.empty-state p { font-size: 15px; margin: 0; }
+.empty-hint { margin-top: 8px !important; font-size: 13px !important; color: #b0b8a8; }
+
+.message {
+  display: flex;
+  gap: 10px;
+  max-width: 80%;
+}
+
+.message.user {
+  align-self: flex-end;
   flex-direction: row-reverse;
 }
 
-.message-avatar {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
+.message.assistant {
+  align-self: flex-start;
+}
+
+.msg-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
+  font-size: 15px;
   flex-shrink: 0;
 }
 
-.user-message .message-avatar {
-  background-color: #409EFF;
-  color: white;
+.message.user .msg-avatar { background: rgba(45, 106, 79, 0.12); }
+.message.assistant .msg-avatar { background: rgba(127, 85, 57, 0.12); }
+
+.msg-bubble {
+  padding: 12px 16px;
+  border-radius: 16px;
+  font-size: 14px;
+  line-height: 1.65;
 }
 
-.ai-message .message-avatar {
-  background-color: #67C23A;
-  color: white;
-}
-
-.message-content {
-  flex: 1;
-  max-width: 80%;
-  padding: 15px;
-  border-radius: 18px;
-  line-height: 1.6;
-}
-
-.user-message .message-content {
-  background-color: #409EFF;
-  color: white;
+.message.user .msg-bubble {
+  background: linear-gradient(135deg, #2d6a4f, #40916c);
+  color: #fff;
   border-bottom-right-radius: 4px;
 }
 
-.ai-message .message-content {
-  background-color: #f5f7fa;
-  color: #303133;
+.message.assistant .msg-bubble {
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(45, 106, 79, 0.1);
+  color: #1b3a2d;
   border-bottom-left-radius: 4px;
 }
 
-.message-content p {
-  margin: 0;
-  font-family: 'Microsoft YaHei', Arial, sans-serif;
+.msg-content { white-space: pre-wrap; word-break: break-word; }
+
+.cursor-blink { animation: blink 1s step-end infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+.chat-input-area {
+  padding: 16px 24px 20px;
+  border-top: 1px solid rgba(45, 106, 79, 0.1);
+  background: rgba(255, 255, 255, 0.65);
 }
 
-.result-text {
-  white-space: pre-wrap;
-  word-break: break-word;
+.input-row { display: flex; gap: 10px; align-items: flex-end; }
+
+.chat-textarea {
+  flex: 1;
+  padding: 12px 16px;
+  border: 1.5px solid rgba(45, 106, 79, 0.15);
+  border-radius: 14px;
+  font-size: 14px;
+  font-family: inherit;
+  resize: none;
+  outline: none;
+  transition: all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  max-height: 150px;
+  line-height: 1.5;
+  background: rgba(245, 240, 232, 0.4);
+  color: #1b3a2d;
 }
 
-/* 响应式设计 */
+.chat-textarea:focus {
+  border-color: #2d6a4f;
+  box-shadow: 0 0 0 3px rgba(45, 106, 79, 0.08);
+  background: #fff;
+}
+
+.btn-send {
+  width: 42px; height: 42px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, #2d6a4f, #40916c);
+  color: #fff;
+  font-size: 18px;
+  cursor: pointer;
+  transition: all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-send:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 20px rgba(45, 106, 79, 0.35);
+}
+
+.btn-send:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.btn-stop {
+  margin-top: 10px;
+  padding: 8px 20px;
+  border: 1.5px solid rgba(45, 106, 79, 0.2);
+  border-radius: 8px;
+  background: rgba(45, 106, 79, 0.05);
+  color: #2d6a4f;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.btn-stop:hover { background: rgba(45, 106, 79, 0.1); }
+
 @media (max-width: 768px) {
-  .chat {
-    padding: 28px 0 48px;
-  }
-
-  .page-header h1 {
-    font-size: 28px;
-  }
-  
-  .card {
-    margin-bottom: 20px;
-  }
-  
-  .submit-button {
-    font-size: 14px;
-    padding: 10px;
-  }
-
-  .button-row {
-    flex-direction: column;
-  }
-  
-  .message-content {
-    max-width: 90%;
-  }
+  .sidebar { display: none; }
+  .message { max-width: 90%; }
 }
 </style>

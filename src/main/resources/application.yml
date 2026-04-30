@@ -15,7 +15,7 @@ spring:
       api-key: ${ai.dashscope.api-key}
       chat:
         options:
-          model: qwen-max
+          model: deepseek-v3.2
     chat:
       client:
         enabled: false
@@ -39,9 +39,7 @@ spring:
 
 server:
   address: 0.0.0.0
-  port: 8083
-  servlet:
-    context-path: /api
+  port: 8080
 
 search:
   api:
@@ -51,11 +49,14 @@ tuniu:
   api:
     key: ${tuniu.api.key:}
 
-baidu:
-  map:
-    api:
-      key: ${baidu.map.api.key:}
-      sk: ${baidu.map.api.sk:}
+amap:
+  api:
+    key: ${amap.api.key:}
+
+train:
+  api:
+    id: ${train.api.id:}
+    key: ${train.api.key:}
 
 logging:
   level:
@@ -76,8 +77,8 @@ springdoc:
   api-docs:
     path: /v3/api-docs
   group-configs:
-    - group: 'default'
-      paths-to-match: '/**'
+    - group: "default"
+      paths-to-match: "/**"
       packages-to-scan: com.qluasds.travelplanner.controller
 
 knife4j:

@@ -3,214 +3,232 @@
 ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.4.4-brightgreen?style=flat-square)
 ![Spring AI](https://img.shields.io/badge/Spring%20AI-1.0.0-brightgreen?style=flat-square)
 ![Java](https://img.shields.io/badge/Java-17-orange?style=flat-square)
-![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
+![Vue](https://img.shields.io/badge/Vue-3.5-blue?style=flat-square)
 
-`TravelPlanner` 是一个基于 `Spring Boot + Spring AI` 的旅游智能体项目，支持：
-- 智能体多步骤规划（ReAct + Tool Calling）
-- SSE 流式响应
-- RAG 知识增强问答
-- 结构化行程生成（Excel / PDF）
+基于 Spring Boot + Spring AI + Vue 3 的旅游智能体项目，支持 AI 多步骤行程规划、SSE 流式对话、RAG 知识增强问答、Excel 行程表生成。
 
-项目围绕“AI+文旅”场景设计，强调可解释、可扩展和可落地。
+## 功能模块
 
-## 项目介绍
-
-`TravelPlanner` 面向“旅游咨询 + 行程规划 + 结果生成”全流程场景，提供从自然语言输入到结构化输出的一体化能力。系统以 `PlnnerManus` 智能体为核心，通过 ReAct 推理与工具调用协同，自动完成需求拆解、信息检索、路线规划和结果整理。
-
-与传统旅游助手相比，本项目不仅回答问题，还能执行任务：一方面通过流式接口实时回传思考与执行过程，提升交互体验；另一方面结合 RAG 机制引入本地旅游知识库，增强专业性与稳定性；最终可生成 Excel/PDF 等可交付成果，便于直接使用与分享。
-
-## 核心能力
-
-### 1) 智能体规划（PlnnerManus）
-- 通过 `PlnnerManus` 统一编排任务流程
-- 支持系统提示词和最大执行步数动态调整
-- 通过状态机跟踪执行状态（`IDLE`/执行中等）
-
-### 2) 工具调用（Tool Calling）
-已集成多种旅游场景工具：
-- `WebSearchTool`：实时信息搜索
-- `MapPlanningTool`：路线规划
-- `TuniuTravelTool`：旅游信息获取
-- `ExcelGenerationTool`：生成行程表
-- `PDFGenerationTool`：生成报告
-- `WebScrapingTool`、`FileOperationTool`、`ResourceDownloadTool` 等
-
-### 3) 流式交互（SSE）
-- 支持普通流式和高级流式接口
-- 服务端维护活跃连接并提供手动关闭能力
-- 通过事件类型区分 `start`、`step`、`complete`、`error` 等阶段
-
-### 4) RAG 知识增强
-- 基于 `PostgreSQL + pgvector` 的向量检索
-- 支持 Markdown 文档导入与检索增强回答
-- 适合旅游攻略、城市指南等知识问答
-
-### 5) 会话与记忆
-- Redis 支持会话上下文管理
-- 支持按 `sessionId/chatId` 进行多轮连续对话
+| 模块 | 说明 |
+|------|------|
+| **智能体规划** | PlnnerManus 智能体自动拆解旅行需求，多步骤调用工具（搜索火车票/酒店/景点/地图路线），生成结构化行程报告并导出 Excel |
+| **AI 对话** | SSE 流式响应，支持 Redis 会话记忆（7天），多轮连续对话 |
+| **知识库问答** | RAG 增强检索，基于 PostgreSQL + pgvector，启动时自动加载本地旅行知识库 |
+| **用户系统** | 注册 / 登录 / Token 认证 |
 
 ## 技术栈
 
 ### 后端
-- `Spring Boot 3.4.4`
-- `Spring AI 1.0.0`
-- `Alibaba DashScope`（Qwen）
-- `MyBatis-Plus 3.5.12`
-- `PostgreSQL + pgvector`
-- `Redis`
-- `Knife4j(OpenAPI 3)`
+- Spring Boot 3.4.4
+- Spring AI 1.0.0（Alibaba DashScope）
+- MyBatis-Plus 3.5.12
+- PostgreSQL 14+ + pgvector
+- Redis 6+
+- Knife4j（OpenAPI 3 文档）
 
-### 前端（frontend）
-- `Vue 3`
-- `Vite`
-- `Element Plus`
-- `Pinia`
-- `Axios`
+### 前端
+- Vue 3（Composition API）
+- Vite 6
+- Element Plus
+- Vue Router + Pinia
+
+### 外部 API
+- DashScope（deepseek-v3.2 / deepseek-v4-flash）
+- 高德地图 API（地理编码、路线规划）
+- SearchAPI.io（网络搜索）
+- 途牛 API（机票酒店查询）
+- 火车票查询 API
 
 ## 目录结构
 
-```text
+```
 travel-planner/
 ├── src/main/java/com/qluasds/travelplanner/
-│   ├── TravelPlannerApplication.java   # Spring Boot 启动入口
-│   ├── agent/                          # 智能体核心（Base/ReAct/ToolCall/PlnnerManus）
-│   ├── controller/                     # API 控制层（Agent/App/Rag）
-│   ├── service/
-│   │   ├── api/                        # 服务接口定义
-│   │   └── impl/                       # 服务实现（含 SSE 会话管理）
-│   ├── tools/                          # 工具注册与工具实现
-│   ├── rag/                            # RAG（检索增强、向量存储、文档处理）
-│   ├── llm/                            # ChatClient、Advisor、ChatMemory
-│   ├── domain/                         # DTO/Entity 等领域模型
-│   ├── dao/mapper/                     # 持久化对象与数据访问
-│   ├── config/                         # Redis、OpenAPI、Web、序列化配置
-│   ├── constant/                       # 常量（路径、状态、事件名等）
-│   └── utils/                          # 通用工具类
+│   ├── TravelPlannerApplication.java    # 启动入口
+│   ├── agent/                           # 智能体核心（BaseAgent → ReActAgent → ToolCallAgent → PlnnerManus）
+│   ├── controller/                      # API 控制器
+│   ├── service/api/ + impl/             # 服务层
+│   ├── tools/                           # 工具实现（地图/搜索/Excel/火车票等）
+│   ├── rag/                             # RAG（向量存储/文档加载/检索）
+│   ├── llm/                             # ChatClient / Advisor / ChatMemory
+│   ├── domain/ + dao/                   # 数据模型与持久化
+│   └── config/                          # 配置类
 ├── src/main/resources/
-│   ├── application.yml                 # 主配置（端口、上下文、数据库等）
-│   ├── application-local.yml           # 本地环境配置
-│   ├── document/                       # RAG 文档语料
-│   └── markdown/                       # 业务文档与指南
-├── frontend/                           # 前端工程（Vue3 + Vite）
-├── pom.xml                             # Maven 依赖与构建配置
-└── README.md                           # 项目说明文档
+│   ├── application.yml                  # 主配置
+│   ├── application-local.yml            # 本地环境（API Key 等）
+│   └── document/                        # RAG 知识库语料（Markdown）
+├── frontend/                            # Vue 3 前端
+│   ├── src/views/                       # 页面组件
+│   ├── src/utils/                       # 工具函数
+│   └── vite.config.js                   # Vite 构建配置
+├── nginx-1.30.0/                        # Nginx（本地开发用）
+│   └── nginx-1.30.0/
+│       ├── conf/nginx.conf              # Nginx 配置
+│       └── html/                    # 前端部署目录
+└── pom.xml
+```
+
+## 环境要求
+
+| 依赖 | 版本 | 说明 |
+|------|------|------|
+| JDK | 17+ | 后端运行环境 |
+| Maven | 3.8+ | 后端构建（或使用项目自带的 mvnw） |
+| Node.js | 18+ | 前端构建 |
+| PostgreSQL | 14+ | 需安装 **pgvector** 扩展，用于向量存储 |
+| Redis | 6+ | 会话记忆缓存 |
+
+### 安装 pgvector 扩展
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+```
+
+### 安装 Node.js 依赖
+
+```bash
+cd frontend
+npm install
 ```
 
 ## 快速开始
 
-### 环境要求
-- `JDK 17+`
-- `Maven 3.8+`
-- `PostgreSQL 14+`（需安装 `pgvector`）
-- `Redis 6+`
+### 1. 配置
 
-### 1) 配置参数
-在 `src/main/resources/application-local.yml` 或启动环境变量中补齐以下配置：
+在 `src/main/resources/application-local.yml` 中配置以下必填项：
 
-```properties
-ai.dashscope.api-key=你的DashScopeKey
-search.api.key=你的搜索服务Key
-tuniu.api.key=可选
-baidu.map.api.key=可选
-baidu.map.api.sk=可选
+```yaml
+ai:
+  dashscope:
+    api-key: sk-xxxx          # DashScope API Key（必填）
+    model: deepseek-v4-flash  # 可选，默认 deepseek-v3.2
+
+search:
+  api:
+    key: xxxx                 # SearchAPI.io Key（必填）
+
+amap:
+  api:
+    key: xxxx                 # 高德地图 API Key（必填）
+
+# PostgreSQL（默认连接本地）
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/postgres
+    username: postgres
+    password: postgres
+
+# Redis（默认连接本地）
+  data:
+    redis:
+      host: localhost
+      port: 6379
 ```
 
-默认端口与上下文：
-- `server.port=8083`
-- `server.servlet.context-path=/api`
+### 2. 启动后端
 
-### 2) 启动后端
 ```bash
-mvn clean package
+# 构建
+mvn clean package -DskipTests
+
+# 启动
 java -jar target/travel-planner-backend-0.0.1-SNAPSHOT.jar
 ```
 
-### 3) 启动前端（可选）
+后端默认监听 `http://0.0.0.0:8080`。
+
+首次启动会自动：
+- 创建数据库表（用户表、聊天记录表、向量存储表）
+- 加载知识库文档到向量存储（日志中可见加载进度）
+
+### 3. 启动前端（开发模式）
+
 ```bash
 cd frontend
-npm install
 npm run dev
 ```
 
-## API 速览
+访问 `http://localhost:3000`，修改代码自动热更新。
 
-后端基础地址：`http://localhost:8083/api`
+### 4. 生产部署
 
-### Agent（智能体接口）
-- `POST /agent/execute`
-  - 参数：`prompt`（`RequestParam`，必填）
-  - 说明：同步执行任务，返回 `AgentResponseVO`
-- `POST /agent/execute/advanced`
-  - 参数：`AgentRequestVO`（JSON）
-  - 说明：高级同步执行，支持 `sessionId`、`systemPrompt`、`maxSteps`
-- `GET /agent/stream`
-  - 参数：`prompt`（`RequestParam`，必填）
-  - 说明：SSE 流式执行，实时返回执行过程
-- `POST /agent/stream/advanced`
-  - 参数：`AgentRequestVO`（JSON）
-  - 说明：高级 SSE 流式执行
-- `GET /agent/status`
-  - 说明：查询智能体状态、当前步骤、活跃连接数等
-- `POST /agent/reset`
-  - 说明：重置智能体状态
-- `POST /agent/stream/close/{sessionId}`
-  - 说明：手动关闭指定 SSE 会话
+#### 后端部署
 
-### AI Chat（通用对话接口）
-- `GET /ai/chat`
-  - 参数：`message`、`chatId`
-  - 说明：同步对话
-- `GET /ai/chat/stream`
-  - 参数：`message`、`chatId`
-  - 说明：`text/event-stream` 流式对话（Flux 字符串）
-- `GET /ai/chat/stream-sse`
-  - 参数：`message`、`chatId`
-  - 说明：SSE 事件流返回（`ServerSentEvent<String>`）
-- `GET /ai/chat/stream-sse-emitter`
-  - 参数：`message`、`chatId`
-  - 说明：基于 `SseEmitter` 的流式对话（3 分钟超时）
-- `GET /ai/chat/report`
-  - 参数：`message`、`chatId`
-  - 说明：结构化输出 `ReportVO`
-- `GET /ai/chat/tools`
-  - 参数：`message`、`chatId`
-  - 说明：启用工具调用的流式对话
-- `GET /ai/chat/tools/callback`
-  - 参数：`message`、`chatId`
-  - 说明：启用工具调用 + 回调的流式对话
-
-### RAG（知识库问答接口）
-- `GET /rag/chat`
-  - 参数：`message`、`chatId`
-  - 说明：RAG 流式问答（`ServerSentEvent<String>`）
-
-### 常用调用示例
 ```bash
-# 1) 智能体同步执行
-curl -X POST "http://localhost:8083/api/agent/execute?prompt=帮我规划3天北京行程"
+# 构建 jar
+mvn clean package -DskipTests
 
-# 2) 智能体高级执行
-curl -X POST "http://localhost:8083/api/agent/execute/advanced" \
-  -H "Content-Type: application/json" \
-  -d "{\"prompt\":\"规划上海两日游\",\"sessionId\":\"s1\",\"maxSteps\":15}"
+# 上传到服务器
+scp target/travel-planner-backend-0.0.1-SNAPSHOT.jar server:/opt/travel-planner/
 
-# 3) 智能体流式执行（SSE）
-curl -N "http://localhost:8083/api/agent/stream?prompt=给我生成杭州周末路线"
-
-# 4) 通用聊天
-curl "http://localhost:8083/api/ai/chat?message=推荐成都美食&chatId=demo1"
-
-# 5) RAG 流式问答
-curl -N "http://localhost:8083/api/rag/chat?message=北京地铁出行建议&chatId=rag1"
+# 启动（指定外部配置文件）
+java -jar /opt/travel-planner/travel-planner-backend-0.0.1-SNAPSHOT.jar \
+  --spring.config.location=/opt/travel-planner/application-prod.yml \
+  > /opt/travel-planner/app.log 2>&1 &
 ```
 
-### 文档地址
-- Swagger UI：`http://localhost:8083/api/swagger-ui.html`
-- OpenAPI JSON：`http://localhost:8083/api/v3/api-docs`
+#### 前端部署
 
-## 项目创新点（用于答辩/申报）
+```bash
+# 构建
+cd frontend && npm run build
 
-项目紧扣“人工智能+”与文旅数字化升级导向，采用“智能体决策 + SSE 实时反馈 + RAG 知识增强”一体化架构：前端可持续获取规划过程，后端按会话状态动态调优行程与资源建议，并通过工具链自动生成结构化成果（如 Excel/PDF）。相比传统静态攻略，项目在多轮交互、可解释推理、低延迟反馈与工程化落地方面具备明显创新性。
+# 上传 dist 到 Nginx 静态目录
+scp -r dist/* server:/opt/travel-planner/html/
+```
+
+#### Nginx 配置要点
+
+```nginx
+server {
+    listen 80;
+    charset utf-8;
+
+    # 前端静态资源
+    location /assets/ {
+        alias /opt/travel-planner/html/assets/;
+        expires 30d;
+        add_header Cache-Control "public, immutable";
+    }
+
+    location = /index.html {
+        alias /opt/travel-planner/html/index.html;
+    }
+
+    # 后端代理（含 SPA 回退）
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+        # SSE 流式响应必须关闭缓冲
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 600s;
+    }
+}
+```
+
+> 三个关键配置：`proxy_buffering off`（SSE 实时推送）、`proxy_read_timeout 600s`（智能体可能执行数分钟）、`proxy_cache off`（禁止缓存）。
+
+## SSE 事件说明
+
+智能体流式接口（`/agent/stream`）返回以下 SSE 事件：
+
+| 事件类型 | 说明 | 前端处理 |
+|----------|------|----------|
+| 匿名消息（`[STATUS] ...`） | 执行进度 | 显示到步骤面板 |
+| 匿名消息（其他文本） | 报告内容流式输出 | 追加到报告内容区域 |
+| 命名事件 `excel` | Excel 文件路径 | 显示下载按钮 |
+| 命名事件 `done` | 规划完成 | 关闭连接，结束 loading |
+| 命名事件 `error` | 执行错误 | 显示错误信息 |
+
+## API 文档
+
+- Swagger UI：`http://localhost:8080/swagger-ui.html`
+- OpenAPI JSON：`http://localhost:8080/v3/api-docs`
+- 详细接口文档见：[API文档.md](API文档.md)
 
 ## License
 

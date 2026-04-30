@@ -32,6 +32,9 @@ build/
 ### VS Code ###
 .vscode/
 
+### Temp files ###
+tmp/
+
 ### Env files ###
 .env
 .env.*

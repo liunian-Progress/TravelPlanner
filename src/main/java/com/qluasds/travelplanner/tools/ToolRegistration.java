@@ -24,11 +24,14 @@ public class ToolRegistration {
     @Value("${tuniu.api.key:}")
     private String tuniuApiKey;
 
-    @Value("${baidu.map.api.key:}")
-    private String baiduMapApiKey;
+    @Value("${amap.api.key:}")
+    private String amapApiKey;
 
-    @Value("${baidu.map.api.sk:}")
-    private String baiduMapSecurityKey;
+    @Value("${train.api.id:}")
+    private String trainApiId;
+
+    @Value("${train.api.key:}")
+    private String trainApiKey;
 
     @Bean
     public ToolCallback[] allTools() {
@@ -40,7 +43,8 @@ public class ToolRegistration {
         TerminalOperationTool terminalOperationTool = new TerminalOperationTool();
         PDFGenerationTool pdfGenerationTool = new PDFGenerationTool();
         ExcelGenerationTool excelGenerationTool = new ExcelGenerationTool();
-        MapPlanningTool mapPlanningTool = new MapPlanningTool(baiduMapApiKey, baiduMapSecurityKey);
+        MapPlanningTool mapPlanningTool = new MapPlanningTool(amapApiKey);
+        TrainSearchTool trainSearchTool = new TrainSearchTool(trainApiId, trainApiKey);
         TerminateTool terminateTool = new TerminateTool();
 
         // 底层是使用的反射原理，过滤出所有带有 @Tool 注解的方法，并将它们转换为 ToolCallback 实例。
@@ -54,6 +58,7 @@ public class ToolRegistration {
                 pdfGenerationTool,
                 excelGenerationTool,
                 mapPlanningTool,
+                trainSearchTool,
                 terminateTool
         );
     }

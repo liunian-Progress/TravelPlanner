@@ -1,5 +1,6 @@
 package com.qluasds.travelplanner.service.impl;
 
+import cn.hutool.core.util.StrUtil;
 import com.qluasds.travelplanner.agent.PlnnerManus;
 import com.qluasds.travelplanner.agent.model.AgentState;
 import com.qluasds.travelplanner.constant.ApiConstants;
@@ -8,6 +9,7 @@ import com.qluasds.travelplanner.pojo.vo.AgentRequestVO;
 import com.qluasds.travelplanner.pojo.vo.AgentResponseVO;
 import com.qluasds.travelplanner.service.api.AgentService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -15,6 +17,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,22 +32,19 @@ public class AgentServiceImpl implements AgentService {
     @Autowired
     private PlnnerManus plnnerManus;
     
-    // 存储活跃的SSE连接，用于可能的手动关闭
     private final Map<String, SseEmitter> activeEmitters = new ConcurrentHashMap<>();
+
+    private final Map<String, List<Message>> sessionContexts = new ConcurrentHashMap<>();
 
     @Override
     public String executeTask(String prompt) {
         log.info("执行智能体任务（同步模式）：{}", prompt);
         
         try {
-            // 确保智能体处于可用状态
+            plnnerManus.clearPriorContext();
             plnnerManus.reset();
-            
-            // 执行智能体任务
             String result = plnnerManus.run(prompt);
-            
             log.info("智能体任务执行完成，状态：{}", plnnerManus.getState());
-            
             return result;
         } catch (Exception e) {
             log.error("智能体任务执行失败", e);
@@ -57,25 +57,37 @@ public class AgentServiceImpl implements AgentService {
         log.info("执行智能体任务（高级同步模式）：{}", request);
         
         try {
-            // 记录开始时间
             long startTime = System.currentTimeMillis();
             
-            // 确保智能体处于可用状态
+            String sessionId = request.getSessionId();
+            if (sessionId != null && StrUtil.isNotBlank(sessionId)) {
+                List<Message> priorMessages = sessionContexts.get(sessionId);
+                if (priorMessages != null && !priorMessages.isEmpty()) {
+                    plnnerManus.setPriorContext(priorMessages);
+                    log.info("[Session: {}] 恢复 {} 条历史消息", sessionId, priorMessages.size());
+                }
+            }
+
             plnnerManus.reset();
-            
-            // 应用自定义参数（如果有）
             applyCustomParameters(request);
-            
-            // 执行智能体任务
             String result = plnnerManus.run(request.getPrompt());
             
-            // 计算执行时间
             long executionTime = System.currentTimeMillis() - startTime;
-            
-            // 保存历史记录
+
+            if (sessionId != null && StrUtil.isNotBlank(sessionId)) {
+                if (!plnnerManus.isInfoComplete()) {
+                    List<Message> snapshot = plnnerManus.getMessageListSnapshot();
+                    sessionContexts.put(sessionId, snapshot);
+                    log.info("[Session: {}] 信息不完整，保存 {} 条消息等待用户补充", sessionId, snapshot.size());
+                } else {
+                    sessionContexts.remove(sessionId);
+                    plnnerManus.clearPriorContext();
+                    log.info("[Session: {}] 信息完整，清除会话上下文", sessionId);
+                }
+            }
+
             saveExecutionHistory(request, result);
             
-            // 准备标准响应
             AgentResponseVO response = AgentResponseVO.success(
                     result, 
                     plnnerManus.getState(),
@@ -96,11 +108,10 @@ public class AgentServiceImpl implements AgentService {
     public SseEmitter executeTaskStream(String prompt) {
         log.info("执行智能体任务（流式模式）：{}", prompt);
         
-        // 创建会话ID
         String sessionId = UUID.randomUUID().toString();
         
         try {
-            // 确保智能体处于可用状态
+            plnnerManus.clearPriorContext();
             plnnerManus.reset();
             
             // 执行流式任务
@@ -145,41 +156,49 @@ public class AgentServiceImpl implements AgentService {
     public SseEmitter executeAdvancedTaskStream(AgentRequestVO request) {
         log.info("执行智能体任务（高级流式模式）：{}", request);
         
-        // 使用提供的会话ID或生成新ID
         String sessionId = request.getSessionId() != null ? 
                 request.getSessionId() : UUID.randomUUID().toString();
         
         try {
-            // 确保智能体处于可用状态
+            if (request.getSessionId() != null && StrUtil.isNotBlank(request.getSessionId())) {
+                List<Message> priorMessages = sessionContexts.get(request.getSessionId());
+                if (priorMessages != null && !priorMessages.isEmpty()) {
+                    plnnerManus.setPriorContext(priorMessages);
+                    log.info("[Session: {}] 恢复 {} 条历史消息", request.getSessionId(), priorMessages.size());
+                }
+            }
+
             plnnerManus.reset();
-            
-            // 应用自定义参数（如果有）
             applyCustomParameters(request);
-            
-            // 执行流式任务
             SseEmitter emitter = plnnerManus.runStream(request.getPrompt());
             
-            // 保存emitter以便可能的手动关闭
-            activeEmitters.put(sessionId, emitter);
-            
-            // 设置完成后的回调以移除引用
             emitter.onCompletion(() -> {
+                if (request.getSessionId() != null && StrUtil.isNotBlank(request.getSessionId())) {
+                    if (!plnnerManus.isInfoComplete()) {
+                        List<Message> snapshot = plnnerManus.getMessageListSnapshot();
+                        sessionContexts.put(request.getSessionId(), snapshot);
+                        log.info("[Session: {}] 信息不完整，保存 {} 条消息等待用户补充", request.getSessionId(), snapshot.size());
+                    } else {
+                        sessionContexts.remove(request.getSessionId());
+                        plnnerManus.clearPriorContext();
+                        log.info("[Session: {}] 信息完整，清除会话上下文", request.getSessionId());
+                    }
+                }
                 activeEmitters.remove(sessionId);
                 log.debug("高级SSE会话已完成并从活跃列表中移除: {}", sessionId);
             });
             
-            // 设置超时回调以移除引用
             emitter.onTimeout(() -> {
                 activeEmitters.remove(sessionId);
                 log.warn("高级SSE会话超时并从活跃列表中移除: {}", sessionId);
             });
             
-            // 设置错误回调
             emitter.onError(e -> {
                 activeEmitters.remove(sessionId);
                 log.error("高级SSE会话发生错误并从活跃列表中移除: {}", sessionId, e);
             });
             
+            activeEmitters.put(sessionId, emitter);
             return emitter;
         } catch (Exception e) {
             log.error("高级流式智能体任务初始化失败", e);
@@ -215,7 +234,9 @@ public class AgentServiceImpl implements AgentService {
     @Override
     public AgentResponseVO resetAgent() {
         try {
+            plnnerManus.clearPriorContext();
             plnnerManus.reset();
+            sessionContexts.clear();
             return AgentResponseVO.success(
                     "智能体已重置", 
                     plnnerManus.getState(),

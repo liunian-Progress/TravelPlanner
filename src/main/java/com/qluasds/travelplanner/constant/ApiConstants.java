@@ -8,7 +8,7 @@ package com.qluasds.travelplanner.constant;
 public class ApiConstants {
 
     // API路径前缀
-    public static final String API_PREFIX = "/api";
+    public static final String API_PREFIX = "";
     
     // 控制器路径
     public static final String AGENT_PATH = "/agent";

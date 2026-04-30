@@ -1,18 +1,21 @@
 ai:
   dashscope:
-    api-key: sk-303a0150b7584a5da2dc166d92ab61d9
-    model: qwen-max
+    api-key: #deepseek apikey
+    model: deepseek-v4-flash
 
 search:
   api:
-    key: dQKiJLkgGPn8NNiYXy9Lr7EK
+    key: #Google Search apikey
 
 tuniu:
   api:
-    key: sk-2bc7771a149e4d84890ae179f7b65503
+    key: #tuniu mcp apikey
 
-baidu:
-  map:
-    api:
-      key: PEj6UTpZor5I5B2Hnvb1BMgRAkNu5yg8
-      sk: 2FOmiTGlwo2decLkU9Vl8EpMbHCWEThm
+amap:
+  api:
+    key: #高德地图 apikey
+
+train:
+  api:
+    id: "10016013"
+    key: #yahoo apikey

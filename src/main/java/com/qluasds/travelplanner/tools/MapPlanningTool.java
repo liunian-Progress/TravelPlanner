@@ -10,29 +10,44 @@ import org.springframework.ai.tool.annotation.ToolParam;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /**
  * 地图路径规划工具
- * 用于计算多个景点间的最佳通行顺序及交通工具建议
+ * 使用高德地图 API 计算景点间路线、生成地图链接
  */
 public class MapPlanningTool {
 
-    // 百度地图API地址
-    private static final String BAIDU_MAP_API_URL = "https://api.map.baidu.com/directionlite/v1/driving";
-    private static final String BAIDU_MAP_API_PATH = "/directionlite/v1/driving";
-    
-    private final String apiKey;
-    private final String securityKey;
+    private static final String AMAP_API_BASE = "https://restapi.amap.com/v3";
+    private static final String AMAP_GEOCODE_URL = AMAP_API_BASE + "/geocode/geo";
+    private static final String AMAP_DIRECTION_URL = AMAP_API_BASE + "/direction/driving";
 
-    public MapPlanningTool(String apiKey, String securityKey) {
+    private final String apiKey;
+
+    public MapPlanningTool(String apiKey) {
         this.apiKey = apiKey;
-        this.securityKey = securityKey;
     }
 
-    @Tool(description = "Calculate optimal route between multiple attractions")
+    /**
+     * 地理编码：地址 → 坐标 (lng,lat)
+     */
+    private String geocode(String address) {
+        try {
+            String url = AMAP_GEOCODE_URL + "?address="
+                    + URLEncoder.encode(address, StandardCharsets.UTF_8)
+                    + "&key=" + apiKey;
+            String response = HttpUtil.get(url);
+            JSONObject result = JSONUtil.parseObj(response);
+            if ("1".equals(result.getStr("status")) && result.getJSONArray("geocodes") != null
+                    && !result.getJSONArray("geocodes").isEmpty()) {
+                return result.getJSONArray("geocodes").getJSONObject(0).getStr("location");
+            }
+            return null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    @Tool(description = "Calculate optimal route between multiple attractions using Amap")
     public String planRoute(
             @ToolParam(description = "Starting point address") String start,
             @ToolParam(description = "Ending point address") String end,
@@ -40,83 +55,78 @@ public class MapPlanningTool {
     ) {
         try {
             if (StrUtil.isBlank(apiKey)) {
-                return "未配置百度地图 AK，请在配置中设置 baidu.map.api.key。";
+                return "未配置高德地图 API Key，请在配置中设置 amap.api.key。";
             }
-            if (StrUtil.isBlank(securityKey)) {
-                return "未配置百度地图 SK，请在配置中设置 baidu.map.api.sk（SN 鉴权必需）。";
-            }
-            // 解析景点列表
-            JSONArray attractions = JSONUtil.parseArray(attractionsJson);
-            
-            // 按百度官方 SN 算法生成签名（参数顺序需固定）
-            Map<String, String> orderedParams = new LinkedHashMap<>();
-            orderedParams.put("origin", start);
-            orderedParams.put("destination", end);
-            orderedParams.put("steps", "1");
-            orderedParams.put("timestamp", String.valueOf(System.currentTimeMillis() / 1000));
-            orderedParams.put("ak", apiKey);
-            String queryString = toQueryString(orderedParams);
-            String sn = calculateSn(BAIDU_MAP_API_PATH, queryString, securityKey);
-            String requestUrl = BAIDU_MAP_API_URL + "?" + queryString + "&sn=" + sn;
 
-            // 发送请求到百度地图API
-            String response = HttpUtil.get(requestUrl);
-            JSONObject result = JSONUtil.parseObj(response);
-            
-            // 处理响应
-            if (result.getInt("status") == 0) {
-                JSONObject route = result.getJSONObject("result").getJSONArray("routes").getJSONObject(0);
-                int distance = route.getInt("distance");
-                int duration = route.getInt("duration");
-                
-                // 构建返回结果
-                StringBuilder sb = new StringBuilder();
-                sb.append("路径规划结果：\n");
-                sb.append("起点：").append(start).append("\n");
-                sb.append("终点：").append(end).append("\n");
-                sb.append("总距离：").append(distance / 1000.0).append("公里\n");
-                sb.append("预计时间：").append(duration / 60.0).append("分钟\n");
-                sb.append("\n推荐路线：\n");
-                
-                // 添加景点到路线中
-                sb.append("1. " + start + "\n");
-                for (int i = 0; i < attractions.size(); i++) {
-                    JSONObject attraction = attractions.getJSONObject(i);
-                    sb.append((i + 2) + ". " + attraction.getStr("name") + " (" + attraction.getStr("address") + ")\n");
-                }
-                sb.append((attractions.size() + 2) + ". " + end + "\n");
-                
-                // 生成地图链接
-                String mapUrl = generateMapUrl(start, end, attractions);
-                sb.append("\n地图链接：" + mapUrl);
-                
-                return sb.toString();
-            } else {
-                return "路径规划失败：" + result.getStr("message");
+            JSONArray attractions = JSONUtil.parseArray(attractionsJson);
+
+            String originCoord = geocode(start);
+            String destCoord = geocode(end);
+
+            if (originCoord == null || destCoord == null) {
+                return "地理编码失败：无法解析起点或终点地址。起点=" + start + "，终点=" + end;
             }
+
+            // 构建高德驾车路径规划请求
+            StringBuilder urlBuilder = new StringBuilder(AMAP_DIRECTION_URL);
+            urlBuilder.append("?origin=").append(originCoord);
+            urlBuilder.append("&destination=").append(destCoord);
+            urlBuilder.append("&key=").append(apiKey);
+            urlBuilder.append("&strategy=0"); // 速度优先
+
+            String response = HttpUtil.get(urlBuilder.toString());
+            JSONObject result = JSONUtil.parseObj(response);
+
+            if ("1".equals(result.getStr("status"))) {
+                JSONObject route = result.getJSONObject("route");
+                JSONArray paths = route.getJSONArray("paths");
+                if (paths != null && !paths.isEmpty()) {
+                    JSONObject path = paths.getJSONObject(0);
+                    int distance = Integer.parseInt(path.getStr("distance"));
+                    int duration = Integer.parseInt(path.getStr("duration"));
+
+                    StringBuilder sb = new StringBuilder();
+                    sb.append("路径规划结果：\n");
+                    sb.append("起点：").append(start).append("\n");
+                    sb.append("终点：").append(end).append("\n");
+                    sb.append("总距离：").append(String.format("%.1f", distance / 1000.0)).append("公里\n");
+                    sb.append("预计时间：").append(duration / 60).append("分钟\n");
+                    sb.append("\n推荐路线：\n");
+
+                    sb.append("1. ").append(start).append("\n");
+                    for (int i = 0; i < attractions.size(); i++) {
+                        JSONObject attraction = attractions.getJSONObject(i);
+                        sb.append(i + 2).append(". ").append(attraction.getStr("name"))
+                                .append(" (").append(attraction.getStr("address")).append(")\n");
+                    }
+                    sb.append(attractions.size() + 2).append(". ").append(end).append("\n");
+
+                    String mapUrl = generateMapUrl(start, end, attractions, originCoord, destCoord);
+                    sb.append("\n地图链接：").append(mapUrl);
+
+                    return sb.toString();
+                }
+            }
+            return "路径规划失败：" + result.getStr("info", result.toString());
         } catch (Exception e) {
             return "路径规划错误：" + e.getMessage();
         }
     }
 
-    @Tool(description = "Generate map link for attractions")
+    @Tool(description = "Generate map link for attractions using Amap")
     public String generateMapLink(
             @ToolParam(description = "List of attractions in JSON format") String attractionsJson
     ) {
         try {
             JSONArray attractions = JSONUtil.parseArray(attractionsJson);
-            StringBuilder locations = new StringBuilder();
-            
-            for (int i = 0; i < attractions.size(); i++) {
-                JSONObject attraction = attractions.getJSONObject(i);
-                if (i > 0) {
-                    locations.append("|");
-                }
-                locations.append(attraction.getStr("address"));
+            if (attractions.isEmpty()) {
+                return "景点列表为空，无法生成地图链接";
             }
-            
-            // 生成百度地图链接
-            String mapUrl = "https://map.baidu.com/?q=" + locations.toString();
+
+            // 使用高德地图搜索链接，搜索第一个景点地址
+            String firstAddr = attractions.getJSONObject(0).getStr("address");
+            String encoded = URLEncoder.encode(firstAddr, StandardCharsets.UTF_8);
+            String mapUrl = "https://ditu.amap.com/search?query=" + encoded;
             return "地图链接：" + mapUrl;
         } catch (Exception e) {
             return "生成地图链接错误：" + e.getMessage();
@@ -130,88 +140,81 @@ public class MapPlanningTool {
             @ToolParam(description = "Travel date (YYYY-MM-DD)") String date
     ) {
         try {
-            // 这里可以根据实际需求调用相应的API获取交通建议
-            // 简化处理，返回基于距离的建议
-            
-            // 计算距离（模拟）
-            double distance = calculateDistance(start, end);
-            
+            double distance = estimateDistance(start, end);
+
             StringBuilder sb = new StringBuilder();
             sb.append("交通建议：\n");
-            
+
             if (distance < 2) {
-                sb.append("- 步行：约" + (int)(distance * 15) + "分钟\n");
-                sb.append("- 共享单车：约" + (int)(distance * 5) + "分钟\n");
+                sb.append("- 步行：约").append((int) (distance * 15)).append("分钟\n");
+                sb.append("- 共享单车：约").append((int) (distance * 5)).append("分钟\n");
             } else if (distance < 10) {
-                sb.append("- 出租车：约" + (int)(distance * 2) + "分钟\n");
-                sb.append("- 公交：约" + (int)(distance * 3) + "分钟\n");
+                sb.append("- 出租车：约").append((int) (distance * 2)).append("分钟\n");
+                sb.append("- 公交：约").append((int) (distance * 3)).append("分钟\n");
             } else {
-                sb.append("- 出租车：约" + (int)(distance * 1.5) + "分钟\n");
-                sb.append("- 地铁：如果有地铁线路，约" + (int)(distance * 1.2) + "分钟\n");
+                sb.append("- 出租车：约").append((int) (distance * 1.5)).append("分钟\n");
+                sb.append("- 地铁：约").append((int) (distance * 1.2)).append("分钟\n");
             }
-            
+
+            // 附加高德地图搜索链接
+            String encoded = URLEncoder.encode(end, StandardCharsets.UTF_8);
+            sb.append("\n查看地图：https://ditu.amap.com/search?query=").append(encoded);
+
             return sb.toString();
         } catch (Exception e) {
             return "获取交通建议错误：" + e.getMessage();
         }
     }
 
-    // 模拟计算距离
-    private double calculateDistance(String start, String end) {
-        // 这里应该调用地图API计算实际距离
-        // 简化处理，返回随机距离
+    /**
+     * 通过高德距离测量 API 估算两地距离（公里）
+     */
+    private double estimateDistance(String start, String end) {
+        try {
+            String startCoord = geocode(start);
+            String endCoord = geocode(end);
+            if (startCoord == null || endCoord == null) {
+                return Math.random() * 20 + 1;
+            }
+            String url = AMAP_API_BASE + "/distance?origins=" + startCoord
+                    + "&destination=" + endCoord + "&type=1&key=" + apiKey;
+            String response = HttpUtil.get(url);
+            JSONObject result = JSONUtil.parseObj(response);
+            if ("1".equals(result.getStr("status")) && result.getJSONArray("results") != null
+                    && !result.getJSONArray("results").isEmpty()) {
+                int dist = result.getJSONArray("results").getJSONObject(0).getInt("distance");
+                return dist / 1000.0;
+            }
+        } catch (Exception ignored) {
+        }
         return Math.random() * 20 + 1;
     }
 
-    // 生成地图链接
-    private String generateMapUrl(String start, String end, JSONArray attractions) {
-        StringBuilder waypoints = new StringBuilder();
-        for (int i = 0; i < attractions.size(); i++) {
-            JSONObject attraction = attractions.getJSONObject(i);
-            if (i > 0) {
-                waypoints.append("|");
-            }
-            waypoints.append(attraction.getStr("address"));
-        }
-        return "https://map.baidu.com/?saddr=" + start + "&daddr=" + end + "&wd=" + waypoints.toString();
-    }
-
     /**
-     * 百度 SN 官方 Java 版算法：
-     * 1) 对参数 value 做 UTF-8 urlencode 并拼接 queryString
-     * 2) path + "?" + queryString + sk
-     * 3) 对整串再次 UTF-8 urlencode
-     * 4) 做 MD5（小写16进制）
+     * 生成高德地图导航链接
      */
-    private static String calculateSn(String path, String queryString, String sk) {
-        String wholeStr = path + "?" + queryString + sk;
-        String encoded = URLEncoder.encode(wholeStr, StandardCharsets.UTF_8);
-        return md5(encoded);
-    }
+    private String generateMapUrl(String start, String end, JSONArray attractions,
+                                   String originCoord, String destCoord) {
+        // 使用高德地图导航 URI
+        StringBuilder url = new StringBuilder("https://uri.amap.com/navigation?");
+        url.append("from=").append(originCoord).append(",").append(urlEncode(start));
+        url.append("&to=").append(destCoord).append(",").append(urlEncode(end));
+        url.append("&mode=car");
 
-    private static String toQueryString(Map<String, String> data) {
-        StringBuilder queryString = new StringBuilder();
-        for (Map.Entry<String, String> pair : data.entrySet()) {
-            queryString.append(pair.getKey()).append("=");
-            queryString.append(URLEncoder.encode(pair.getValue(), StandardCharsets.UTF_8)).append("&");
-        }
-        if (queryString.length() > 0) {
-            queryString.deleteCharAt(queryString.length() - 1);
-        }
-        return queryString.toString();
-    }
-
-    private static String md5(String text) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("MD5");
-            byte[] digest = md.digest(text.getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : digest) {
-                sb.append(String.format("%02x", b & 0xff));
+        // 如果有途经点，通过 poi 参数添加
+        if (!attractions.isEmpty()) {
+            StringBuilder pois = new StringBuilder();
+            for (int i = 0; i < Math.min(attractions.size(), 3); i++) {
+                JSONObject attr = attractions.getJSONObject(i);
+                if (i > 0) pois.append("|");
+                pois.append(attr.getStr("name"));
             }
-            return sb.toString();
-        } catch (Exception e) {
-            throw new RuntimeException("计算百度地图 SN 失败: " + e.getMessage(), e);
+            url.append("&poi=").append(urlEncode(pois.toString()));
         }
+        return url.toString();
+    }
+
+    private static String urlEncode(String s) {
+        return URLEncoder.encode(s, StandardCharsets.UTF_8);
     }
 }

@@ -1,417 +1,313 @@
 <template>
   <div class="rag">
-    <div class="container">
-      <div class="page-header">
-        <h1>知识库问答</h1>
-        <p>基于RAG模型的知识库问答系统，为您提供准确的旅游信息</p>
+    <div class="page-header">
+      <h1>知识库问答</h1>
+      <p>RAG 增强检索，基于旅行知识库精准回答你的问题</p>
+    </div>
+
+    <div class="rag-layout">
+      <div class="card main-card">
+        <div class="card-header">
+          <span class="card-icon">&#128218;</span>
+          <span>流式知识库问答</span>
+        </div>
+        <div class="card-body">
+          <div class="field">
+            <label>问题</label>
+            <textarea
+              v-model="form.message"
+              placeholder="请输入您的问题，例如：北京有哪些景点？"
+              rows="3"
+            ></textarea>
+          </div>
+          <div class="field">
+            <label>会话ID</label>
+            <input v-model="form.chatId" placeholder="自动生成或手动输入" />
+          </div>
+          <div class="btn-row">
+            <button class="btn" :disabled="loading" @click="sendRagMessage">
+              {{ loading ? '查询中...' : '发送问题' }}
+            </button>
+            <button v-if="loading" class="btn btn-outline" @click="stopStream">
+              停止
+            </button>
+          </div>
+          <div v-if="result" class="result-box">
+            <div class="qa-item">
+              <div class="qa-label">&#128221; 你的问题</div>
+              <p class="qa-text">{{ form.message }}</p>
+            </div>
+            <div class="qa-item">
+              <div class="qa-label">&#128161; 回答</div>
+              <p class="qa-text">{{ result }}</p>
+            </div>
+          </div>
+        </div>
       </div>
-      
-      <!-- 流式知识库问答 -->
-      <el-card class="card glass-card animate__animated animate__fadeIn">
-        <template #header>
-          <div class="card-header">
-            <el-icon><Document /></el-icon>
-            <span>流式知识库问答</span>
-          </div>
-        </template>
-        <el-form :model="ragForm" label-width="80px" class="rag-form">
-          <el-form-item label="问题">
-            <el-input
-              v-model="ragForm.message"
-              type="textarea"
-              rows="4"
-              placeholder="请输入您的问题，例如：北京有哪些景点"
-              :class="{ 'is-focused': ragForm.message }"
-            ></el-input>
-          </el-form-item>
-          <el-form-item label="会话ID">
-            <el-input 
-              v-model="ragForm.chatId" 
-              placeholder="请输入会话ID"
-              :class="{ 'is-focused': ragForm.chatId }"
-            ></el-input>
-          </el-form-item>
-          <el-form-item>
-            <div class="button-row">
-            <el-button 
-              type="primary" 
-              @click="sendRagMessage" 
-              :loading="loading.rag"
-              class="submit-button"
-            >
-              发送问题
-            </el-button>
-            <el-button 
-              @click="stopRagStream" 
-              v-if="ragEventSource"
-              class="stop-button"
-            >
-              停止流式连接
-            </el-button>
-            </div>
-          </el-form-item>
-        </el-form>
-        <div v-if="loading.rag" class="stream-tip">
-          正在从知识库生成答案，请稍候...
+
+      <div class="card faq-card">
+        <div class="card-header">
+          <span class="card-icon">&#10067;</span>
+          <span>常见问题</span>
         </div>
-        <div v-if="ragResult" class="rag-container">
-          <div class="rag-question">
-            <div class="question-header">
-              <el-icon><QuestionFilled /></el-icon>
-              <h3>您的问题：</h3>
-            </div>
-            <div class="question-content">
-              <p>{{ ragForm.message }}</p>
-            </div>
-          </div>
-          <div class="rag-answer">
-            <div class="answer-header">
-              <el-icon><Check /></el-icon>
-              <h3>回答：</h3>
-            </div>
-            <div class="answer-content">
-              <p class="result-text">{{ ragResult }}</p>
-            </div>
-          </div>
-        </div>
-      </el-card>
-      
-      <!-- 常见问题 -->
-      <el-card class="card glass-card animate__animated animate__fadeIn" style="margin-top: 30px;">
-        <template #header>
-          <div class="card-header">
-            <el-icon><Reading /></el-icon>
-            <span>常见问题</span>
-          </div>
-        </template>
         <div class="faq-list">
-          <div 
-            v-for="(faq, index) in faqs" 
-            :key="index"
+          <div
+            v-for="(faq, idx) in faqs"
+            :key="idx"
             class="faq-item"
-            @click="selectFaq(faq.question)"
+            @click="form.message = faq"
           >
-            <el-icon><ArrowRight /></el-icon>
-            <span>{{ faq.question }}</span>
+            <span class="faq-arrow">&rarr;</span>
+            <span>{{ faq }}</span>
           </div>
         </div>
-      </el-card>
+      </div>
     </div>
   </div>
 </template>
 
 <script>
 import { ref, reactive } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Document, QuestionFilled, Check, Reading, ArrowRight } from '@element-plus/icons-vue'
 import { buildSseUrl, createSessionId } from '../utils/api'
+import { getToken } from '../utils/auth'
 
 export default {
   name: 'Rag',
-  components: {
-    Document,
-    QuestionFilled,
-    Check,
-    Reading,
-    ArrowRight
-  },
   setup() {
-    // 表单数据
-    const ragForm = reactive({
-      message: '',
-      chatId: ''
-    })
-    
-    // 加载状态
-    const loading = reactive({
-      rag: false
-    })
-    
-    // 结果存储
-    const ragResult = ref('')
-    
-    // 事件源对象
-    const ragEventSource = ref(null)
-    
-    // 常见问题
+    const form = reactive({ message: '', chatId: '' })
+    const loading = ref(false)
+    const result = ref('')
+
+    let eventSource = null
+
     const faqs = [
-      { question: '北京有哪些著名景点？' },
-      { question: '上海的美食推荐有哪些？' },
-      { question: '广州的交通如何？' },
-      { question: '成都的旅游最佳时间是什么时候？' },
-      { question: '杭州有哪些值得去的地方？' }
+      '北京有哪些著名景点？',
+      '上海的美食推荐有哪些？',
+      '广州的交通如何？',
+      '成都的旅游最佳时间是什么时候？',
+      '杭州有哪些值得去的地方？'
     ]
-    
-    // 发送知识库问答消息
+
     const sendRagMessage = () => {
-      if (!ragForm.message) {
-        ElMessage.warning('请输入问题')
-        return
-      }
-      
-      // 如果没有会话ID，生成一个默认的
-      const chatId = ragForm.chatId || createSessionId('rag')
-      ragForm.chatId = chatId
-      
-      loading.rag = true
-      ragResult.value = ''
-      
-      // 关闭之前的连接
-      if (ragEventSource.value) {
-        ragEventSource.value.close()
-      }
-      
-      // 创建新的EventSource连接
-      ragEventSource.value = new EventSource(
-        buildSseUrl('/api/rag/chat', {
-          message: ragForm.message,
-          chatId
-        })
-      )
-      
-      ragEventSource.value.onmessage = function(event) {
-        ragResult.value += event.data
-      }
-      
-      ragEventSource.value.onerror = function(error) {
-        console.error('流式请求错误:', error)
-        ragEventSource.value.close()
-        ragEventSource.value = null
-        loading.rag = false
-      }
-      
-      ragEventSource.value.onopen = function() {
-        loading.rag = false
+      if (!form.message) return
+      const chatId = form.chatId || createSessionId('rag')
+      form.chatId = chatId
+      loading.value = true
+      result.value = ''
+
+      if (eventSource) eventSource.close()
+      const token = getToken()
+      const url = buildSseUrl('/rag/chat', { message: form.message, chatId })
+      const finalUrl = token ? `${url}&token=${encodeURIComponent(token)}` : url
+      eventSource = new EventSource(finalUrl)
+
+      eventSource.onmessage = (event) => { result.value += event.data }
+      eventSource.onerror = () => {
+        eventSource?.close()
+        eventSource = null
+        loading.value = false
       }
     }
-    
-    // 停止知识库问答流式连接
-    const stopRagStream = () => {
-      if (ragEventSource.value) {
-        ragEventSource.value.close()
-        ragEventSource.value = null
-        ElMessage.success('流式连接已关闭')
-      }
+
+    const stopStream = () => {
+      eventSource?.close()
+      eventSource = null
+      loading.value = false
     }
-    
-    // 选择常见问题
-    const selectFaq = (question) => {
-      ragForm.message = question
-    }
-    
-    return {
-      ragForm,
-      loading,
-      ragResult,
-      ragEventSource,
-      faqs,
-      sendRagMessage,
-      stopRagStream,
-      selectFaq
-    }
+
+    return { form, loading, result, faqs, sendRagMessage, stopStream }
   }
 }
 </script>
 
 <style scoped>
 .rag {
-  padding: 48px 0 72px;
-  min-height: 100vh;
-  background:
-    radial-gradient(circle at top, rgba(103, 194, 58, 0.12), transparent 36%),
-    linear-gradient(180deg, #f7fbff 0%, #eef3fb 100%);
-}
-
-.container {
-  width: 100%;
-  max-width: 1000px;
+  max-width: 900px;
   margin: 0 auto;
-  padding: 0 20px;
+  padding: 56px 24px 80px;
 }
 
 .page-header {
   text-align: center;
-  margin-bottom: 32px;
+  margin-bottom: 48px;
 }
 
 .page-header h1 {
-  font-size: 36px;
-  color: #303133;
-  margin-bottom: 10px;
+  font-size: 42px;
+  font-weight: 800;
+  color: #1b3a2d;
+  margin-bottom: 12px;
 }
 
 .page-header p {
+  color: #5c7a68;
   font-size: 16px;
-  color: #5f6b7a;
+  max-width: 480px;
+  margin: 0 auto;
+}
+
+.rag-layout {
+  display: grid;
+  grid-template-columns: 1fr 300px;
+  gap: 24px;
+  align-items: start;
 }
 
 .card {
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(18px);
   border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.65);
-  box-shadow: 0 20px 40px rgba(31, 45, 61, 0.08);
+  border: 1.5px solid rgba(45, 106, 79, 0.1);
   overflow: hidden;
-  transition: all 0.3s ease;
-}
-
-.glass-card {
-  backdrop-filter: blur(16px);
-  background: rgba(255, 255, 255, 0.88);
+  transition: all 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+  box-shadow: 0 8px 32px rgba(27, 58, 45, 0.05);
 }
 
 .card:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 24px 48px rgba(31, 45, 61, 0.12);
+  transform: translateY(-4px);
+  box-shadow: 0 18px 48px rgba(27, 58, 45, 0.08);
 }
 
 .card-header {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 18px;
-  font-weight: 600;
-  color: #303133;
+  padding: 20px 24px;
+  background: rgba(45, 106, 79, 0.05);
+  border-bottom: 1px solid rgba(45, 106, 79, 0.08);
+  font-weight: 700;
+  font-size: 15px;
+  color: #1b3a2d;
 }
 
-.is-focused {
-  border-color: #409EFF !important;
-  box-shadow: 0 0 0 2px rgba(64, 158, 255, 0.2) !important;
-}
+.card-icon { font-size: 18px; }
 
-.submit-button {
-  width: 100%;
-  font-size: 16px;
-  padding: 12px;
-  min-height: 44px;
-}
-
-.stop-button {
-  min-height: 44px;
-}
-
-.button-row {
+.card-body {
+  padding: 24px;
   display: flex;
-  width: 100%;
-  gap: 12px;
+  flex-direction: column;
+  gap: 16px;
 }
 
-.button-row .el-button {
-  flex: 1;
+.field { display: flex; flex-direction: column; gap: 6px; }
+
+.field label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1b3a2d;
 }
 
-.rag-form :deep(.el-textarea__inner),
-.rag-form :deep(.el-input__wrapper) {
-  border-radius: 16px;
+.field textarea, .field input {
+  padding: 12px 16px;
+  border: 1.5px solid rgba(45, 106, 79, 0.15);
+  border-radius: 12px;
+  font-size: 14px;
+  font-family: inherit;
+  outline: none;
+  resize: vertical;
+  transition: all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  background: rgba(245, 240, 232, 0.35);
+  color: #1b3a2d;
+}
+
+.field textarea:focus, .field input:focus {
+  border-color: #2d6a4f;
+  box-shadow: 0 0 0 3px rgba(45, 106, 79, 0.07);
+  background: #fff;
+}
+
+.btn {
+  padding: 12px 28px;
+  background: linear-gradient(135deg, #2d6a4f, #40916c);
+  color: #fff;
+  border: none;
+  border-radius: 50px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  box-shadow: 0 6px 20px rgba(45, 106, 79, 0.2);
+}
+
+.btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(45, 106, 79, 0.3);
+}
+
+.btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.btn-outline {
+  background: rgba(255, 255, 255, 0.8);
+  color: #2d6a4f;
+  border: 1.5px solid rgba(45, 106, 79, 0.2);
   box-shadow: none;
 }
 
-.stream-tip {
-  margin-top: 8px;
-  padding: 12px 16px;
-  border-radius: 14px;
-  background: rgba(103, 194, 58, 0.1);
-  color: #2d7d4d;
-  font-size: 14px;
+.btn-outline:hover:not(:disabled) {
+  background: rgba(45, 106, 79, 0.05);
+  box-shadow: none;
 }
 
-.rag-container {
-  margin-top: 30px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
+.btn-row { display: flex; gap: 12px; }
 
-.rag-question,
-.rag-answer {
+.result-box {
+  background: rgba(245, 240, 232, 0.4);
+  border-radius: 16px;
   padding: 20px;
-  border-radius: 8px;
+  border: 1px solid rgba(45, 106, 79, 0.08);
 }
 
-.rag-question {
-  background-color: #f5f7fa;
-  border-left: 4px solid #409EFF;
+.qa-item { margin-bottom: 16px; }
+.qa-item:last-child { margin-bottom: 0; }
+
+.qa-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #2d6a4f;
+  margin-bottom: 8px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
 }
 
-.rag-answer {
-  background-color: #f0f9eb;
-  border-left: 4px solid #67C23A;
-}
-
-.question-header,
-.answer-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 15px;
-}
-
-.question-header h3,
-.answer-header h3 {
-  margin: 0;
-  font-size: 16px;
-  color: #303133;
-}
-
-.question-content p,
-.answer-content p {
-  margin: 0;
-  line-height: 1.6;
-  color: #303133;
-  font-family: 'Microsoft YaHei', Arial, sans-serif;
-}
-
-.result-text {
+.qa-text {
+  font-size: 14px;
+  color: #1b3a2d;
+  line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-/* 常见问题 */
 .faq-list {
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 }
 
 .faq-item {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 15px;
-  background-color: #f5f7fa;
-  border-radius: 6px;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: all 0.25s ease;
+  font-size: 14px;
+  color: #5c7a68;
 }
 
 .faq-item:hover {
-  background-color: #ecf5ff;
-  transform: translateX(5px);
+  background: rgba(45, 106, 79, 0.05);
+  color: #2d6a4f;
 }
 
-.faq-item span {
-  color: #303133;
+.faq-arrow {
+  color: #2d6a4f;
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 
-/* 响应式设计 */
 @media (max-width: 768px) {
-  .rag {
-    padding: 28px 0 48px;
-  }
-
-  .page-header h1 {
-    font-size: 28px;
-  }
-  
-  .card {
-    margin-bottom: 20px;
-  }
-  
-  .submit-button {
-    font-size: 14px;
-    padding: 10px;
-  }
-
-  .button-row {
-    flex-direction: column;
-  }
+  .rag-layout { grid-template-columns: 1fr; }
 }
 </style>

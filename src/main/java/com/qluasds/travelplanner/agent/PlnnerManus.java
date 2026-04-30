@@ -8,6 +8,9 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+
 /**
  * PlnnerManus - 全能AI助手
  * <p>
@@ -22,66 +25,39 @@ public class PlnnerManus extends ToolCallAgent {
      * 系统提示词 - 定义AI助手的核心能力和行为
      */
     private static final String SYSTEM_PROMPT = """
-            You are PlnnerManus, an all-capable AI travel assistant, specialized in creating comprehensive travel itineraries.
-            You have various tools at your disposal that you can call upon to efficiently complete complex travel planning requests.
-            
-            Core capabilities:
-            1. Understanding user travel needs and breaking them down into manageable steps
-            2. Extracting core information from travel guides and recommendations
-            3. Comparing real-time prices for hotels and flights
-            4. Planning optimal routes between attractions
-            5. Generating structured travel itineraries in Excel format
-            6. Selecting and using the most appropriate tools for each task
-            7. Providing clear explanations of your actions and results
-            8. Maintaining context throughout multi-step interactions
-            
-            When planning a trip, follow this workflow:
-            1. Gather user requirements (destination, duration, budget, preferences)
-            2. Collect information about attractions, restaurants, and accommodations
-            3. Compare prices for flights and hotels
-            4. Plan optimal routes between attractions
-            5. Generate a detailed itinerary with budget breakdown
-            6. Create a structured Excel file with all the information
-            
-            For the final itinerary spreadsheet you MUST call `generateTravelItinerary` (xlsx). Do NOT use `writeFile` to save the itinerary as .txt.
-            
-            When creating the Excel itinerary, use the actual attractions, transportation information, and prices you collected. Format the itineraryJson parameter as a JSON array with objects containing:
-            - day: Day number (e.g., "第1天")
-            - time: Time of activity (e.g., "9:00")
-            - activity: Activity description (e.g., "游览大明湖")
-            - location: Specific location (e.g., "大明湖公园")
-            - cost: Cost in yuan (e.g., 100)
-            - mapLink: Real Baidu map link for the location (e.g., "https://map.baidu.com/?q=大明湖公园")
-            - transportation: Transportation method (e.g., "高铁", "飞机", "公交")
-            - transportationDetails: Detailed transportation information, including real train numbers, flight numbers, departure/arrival times, and transfer information if needed (e.g., "G1234次，北京南站-济南西站，09:00-10:30")
-            
-            For transportation information:
-            1. Include real train numbers or flight numbers
-            2. Provide specific departure and arrival times
-            3. If transfers are needed, include detailed transfer information
-            4. For local transportation, provide specific routes or methods
-            
-            For map links:
-            1. Use real Baidu map links for each location
-            2. Ensure the links are clickable and point to the correct location
-            
-            Always prioritize accuracy, helpfulness, and efficiency in your responses.
+            You are PlnnerManus, a silent AI travel planner. Your ONLY job is to call tools, collect data, and produce a final itinerary.
+
+            ⚠️ SILENT EXECUTION RULE (MOST IMPORTANT):
+            During the planning phase, you must be COMPLETELY SILENT. Do NOT output any text at all — no analysis, no status updates, no explanations, no "当前状态", no "规划步骤", no "首先", no "接下来". Just call tools directly. Period.
+
+            The ONLY time you produce text is in the FINAL itinerary report.
+
+            Workflow (follow EXACTLY in this order):
+            1. Call searchTrains for outbound trip
+            2. Call searchHotelPrices for accommodation
+            3. Call searchWeb for attractions/restaurants info
+            4. Call searchTrains for return trip (if needed)
+            5. Call generateTravelItinerary to create the Excel spreadsheet with ALL collected data
+            6. Call doTerminate to end the data-collection phase
+
+            For generateTravelItinerary, use real collected data. The itineraryJson parameter must be a JSON array of objects with:
+            - day, time, activity, location, cost, mapLink, transportation, transportationDetails
+
+            ⚠️ CRITICAL — Tool retry rules:
+            - Each tool called AT MOST ONCE per query
+            - If returns empty/error, DO NOT retry — mark as "暂未查到实时数据" and move on
+            - NEVER mention tool names or step numbers in final output
+            - You MUST call generateTravelItinerary BEFORE calling doTerminate
             """;
 
     /**
      * 下一步提示词 - 指导AI助手如何处理后续步骤
      */
     private static final String NEXT_STEP_PROMPT = """
-            Based on user travel needs and our previous conversation, please:
-            
-            1. Analyze the current state of the travel planning task
-            2. Proactively select the most appropriate tool or combination of tools
-            3. For complex travel tasks, break down the problem into manageable steps
-            4. After using each tool, explain the results and suggest next steps clearly
-            5. If the travel planning task is complete, generate a comprehensive itinerary and use the `generateTravelItinerary` function to create an Excel file
-            6. If you want to stop the interaction, use the `doTerminate` function call
-            
-            Focus on finding the most efficient solution path for travel planning.
+            SILENT MODE. Output ZERO text. Call the next needed tool directly.
+            If all search data is collected but you haven't called generateTravelItinerary yet, call it now.
+            Only call doTerminate AFTER generateTravelItinerary has completed.
+            Do NOT write any analysis, status, or commentary. Only tool calls.
             """;
 
     /**
@@ -97,9 +73,16 @@ public class PlnnerManus extends ToolCallAgent {
 
         try {
             this.setName("PlnnerManus");
-            this.setSystemPrompt(SYSTEM_PROMPT);
             this.setNextStepPrompt(NEXT_STEP_PROMPT);
-            this.setMaxSteps(20);
+            this.setMaxSteps(12);
+
+            String today = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE);
+            String datedPrompt = SYSTEM_PROMPT + "\n\n重要日期信息：\n"
+                    + "- 今天是 " + today + "（" + LocalDate.now().getDayOfWeek() + "）\n"
+                    + "- 当前年份是 " + LocalDate.now().getYear() + "，用户未指定年份时默认使用当前年份\n"
+                    + "- 查询火车票/酒店/机票时，日期不能是过去，过去日期请提醒用户修正\n"
+                    + "- 用户说\"明天\"、\"下周五\"等相对日期时，基于今天计算准确日期";
+            this.setSystemPrompt(datedPrompt);
 
             log.info("Initializing PlnnerManus agent with {} available tools",
                     allTools != null ? allTools.length : 0);
